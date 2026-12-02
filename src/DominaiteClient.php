@@ -12,6 +12,7 @@ use Dominaite\Exception\RateLimitException;
 use Dominaite\Exception\RefundException;
 use Dominaite\Exception\RevokeException;
 use Dominaite\Exception\StorefrontException;
+use Dominaite\Exception\TerminalPaymentException;
 use Dominaite\Exception\TransportException;
 
 /**
@@ -75,6 +76,12 @@ class DominaiteClient
      * and is never part of the signature. Needs the transactions:read scope.
      */
     public const TRANSACTIONS_PATH = '/merchant-api/transactions';
+    /**
+     * Canonical path of terminal payments. POST creates one; GET {id} reads one, with an
+     * optional ?waitSeconds=N that is never part of the signature. Signed with the id in
+     * lowercase. Needs a terminal key (scope terminal-payments).
+     */
+    public const TERMINAL_PAYMENTS_PATH = '/merchant-api/terminal-payments';
     /** The public integration contract. It needs no key; the SDK signs it like ping. */
     public const INTEGRATION_CONTRACT_PATH = '/merchant-api/integration/contract';
     /** This SDK's version. The User-Agent carries it. */
@@ -148,6 +155,7 @@ class DominaiteClient
      * The statuses after which a payment does not move on its own: stop polling. Only
      * succeeded means money in hand (isPaid()). disputed is left out on purpose: a dispute
      * resolves one way or the other. Unknown values are not terminal, see getStatus().
+     * For a terminal payment (register payment) use TERMINAL_PAYMENT_FINAL_STATUSES instead.
      */
     public const TERMINAL_STATUSES = [
         'succeeded',
@@ -265,7 +273,8 @@ class DominaiteClient
 
     /**
      * HTTP 403: the API key does not hold the scope this route needs. A key holds either
-     * payments, or one or both of transactions:read and webhooks:manage, never both kinds.
+     * payments, or one or both of transactions:read and webhooks:manage, or terminal-payments
+     * alone (a terminal key). Never more than one of these kinds.
      * Not retryable: call the route with a key issued with that scope.
      */
     public const INSUFFICIENT_SCOPE = 'INSUFFICIENT_SCOPE';
@@ -546,7 +555,12 @@ class DominaiteClient
         'MERCHANT_API_UNAVAILABLE',
     ];
 
-    /** HTTP 404 on a refund route: no card-not-present payment with this id under your account. */
+    /**
+     * HTTP 404 on a refund route: no payment of the kind your key refunds with this id
+     * under your account. A payments key sees online (card-not-present) payments only. A
+     * terminal key sees only the sales its own terminal payments started, and only once
+     * the terminal payment shows `transaction`.
+     */
     public const PAYMENT_NOT_FOUND = 'PAYMENT_NOT_FOUND';
 
     /**
@@ -612,6 +626,88 @@ class DominaiteClient
         self::REFUND_FAILED,
     ];
 
+    /** 403 on createTerminalPayment(): terminal payments are not switched on for the terminal's location. */
+    public const TERMINAL_PAYMENTS_NOT_ENABLED = 'TERMINAL_PAYMENTS_NOT_ENABLED';
+
+    /** 409 on createTerminalPayment(): another request on this terminal is pending or claimed. Retryable. */
+    public const TERMINAL_BUSY = 'TERMINAL_BUSY';
+
+    /**
+     * 503 on createTerminalPayment(): the request was created and cancelled. A
+     * TerminalPaymentException, never retried by the client. A retry needs a NEW key.
+     */
+    public const IDENTITY_UNAVAILABLE = 'IDENTITY_UNAVAILABLE';
+
+    /**
+     * Every status a terminal payment can have, in the contract's order. pending: waiting for
+     * the app on the terminal, at most 90 seconds. claimed: the customer is paying. The rest
+     * are in TERMINAL_PAYMENT_FINAL_STATUSES.
+     *
+     * These are NOT checkout or charge statuses: do not use isPaid() or isTerminal() for a
+     * terminal payment (`cancelled` is in both lists, with another meaning). Use
+     * TERMINAL_PAYMENT_FINAL_STATUSES. Treat a value you do not recognise as still open.
+     * Pinned against tests/terminal-payments-contract.json: do not extend it by hand.
+     */
+    public const TERMINAL_PAYMENT_STATUSES = [
+        'pending',
+        'claimed',
+        'approved',
+        'declined',
+        'unknown',
+        'cancelled',
+        'expired',
+    ];
+
+    /**
+     * The statuses that end the wait, in the contract's order. approved, declined, cancelled
+     * and expired never change. `unknown` ends the wait too, but it can still move to
+     * approved or declined later: the card may be charged, so do not charge again by any
+     * other way, and read the payment again later.
+     */
+    public const TERMINAL_PAYMENT_FINAL_STATUSES = [
+        'approved',
+        'declined',
+        'unknown',
+        'cancelled',
+        'expired',
+    ];
+
+    /**
+     * Every code the terminal payment routes answer with, in the contract's order. Not all
+     * of them arrive as a TerminalPaymentException: INSUFFICIENT_SCOPE and
+     * TERMINAL_PAYMENTS_NOT_ENABLED are HTTP 403, so they arrive as an
+     * AuthenticationException like on every route, and SERVICE_UNAVAILABLE is a 503 the
+     * client retries, so it arrives as a TransportException.
+     */
+    public const TERMINAL_PAYMENT_ERROR_CODES = [
+        'TERMINAL_NOT_FOUND',
+        'TERMINAL_NOT_IN_POS_MODE',
+        'TERMINAL_BUSY',
+        'TERMINAL_PAYMENT_CURRENCY_MISMATCH',
+        'TERMINAL_PAYMENTS_NOT_ENABLED',
+        'TERMINAL_PAYMENT_NO_DEVICE',
+        'TERMINAL_PAYMENT_MULTIPLE_DEVICES',
+        'TERMINAL_PAYMENT_DEVICE_OFFLINE',
+        'IDENTITY_UNAVAILABLE',
+        'TERMINAL_PAYMENT_NOT_FOUND',
+        'INVALID_CURRENCY',
+        'IDEMPOTENCY_KEY_REQUIRED',
+        'IDEMPOTENCY_KEY_REUSED',
+        'INSUFFICIENT_SCOPE',
+        'SERVICE_UNAVAILABLE',
+    ];
+
+    /** The longest hold the read accepts: waitSeconds above this is a validation error. */
+    private const TERMINAL_PAYMENT_MAX_WAIT_SECONDS = 25;
+    /** A long poll gets this much time on top of its wait, so the client timeout never cuts it. */
+    private const LONG_POLL_MARGIN_MS = 10000;
+    /** The default overall limit of waitForTerminalPayment(): 90 s to claim, 300 s for the result, and a margin. */
+    private const DEFAULT_TERMINAL_PAYMENT_WAIT_MS = 400000;
+    /** A read that came back sooner than this without a final status is followed by a short pause. */
+    private const TERMINAL_PAYMENT_MIN_POLL_MS = 1000;
+    private const TERMINAL_PAYMENT_TID_MAX_CODE_POINTS = 50;
+    private const TERMINAL_PAYMENT_REFERENCE_MAX_CODE_POINTS = 64;
+
     /**
      * Minor-unit exponents for toMinorUnits(), as the GATEWAY counts them, which is what
      * the amount you send is read against. That is ISO 4217 except HUF: the gateway
@@ -650,9 +746,11 @@ class DominaiteClient
     /**
      * The 5xx codes the automatic retry leaves to the caller. Each one is an answer about
      * this request, not an outage: the provider failed or broke the contract, the charge
-     * outcome needs a getStatus() check, or charges are off for the payment method.
+     * outcome needs a getStatus() check, charges are off for the payment method, or (on
+     * createTerminalPayment()) the request was cancelled and a retry needs a NEW key.
      */
     private const NOT_RETRIED_5XX_CODES = [
+        'IDENTITY_UNAVAILABLE',
         'CHARGE_OUTCOME_UNKNOWN',
         'CHARGE_FAILED',
         'PAYMENT_METHOD_CHARGES_DISABLED',
@@ -670,6 +768,8 @@ class DominaiteClient
     private bool $debug = false;
     private int $maxRetries = self::DEFAULT_MAX_RETRIES;
     private int $timeoutMs = self::TIMEOUT_SECONDS * 1000;
+    /** @var int|null The timeout for each attempt of the call in progress, when it needs more than timeoutMs. */
+    private ?int $callTimeoutMs = null;
     /** @var array<string,true> The Dominaite-Sdk-Notice values this client already warned about. */
     private array $seenNotices = [];
 
@@ -697,6 +797,8 @@ class DominaiteClient
      *                         timeout (int|float seconds, more than 0) - the limit for ONE
      *                         attempt. Default 45. With retries, one call can take up to
      *                         (maxRetries + 1) x timeout, plus the waits between attempts.
+     *                         getTerminalPayment() with waitSeconds uses at least waitSeconds + 10
+     *                         seconds per attempt instead, so the long poll is not cut.
      *                         An unknown key throws InvalidArgumentException.
      */
     public function __construct(string $keyId, string $secret, ?string $baseUrl = null, array $options = [])
@@ -1348,6 +1450,7 @@ class DominaiteClient
      * failed, cancelled, abandoned, refunded, partially_refunded (TERMINAL_STATUSES).
      * pending, processing, requires_capture, disputed and any value this SDK does not
      * know are not terminal: keep polling rather than close an order that is still live.
+     * For a terminal payment (register payment) use TERMINAL_PAYMENT_FINAL_STATUSES instead.
      */
     public static function isTerminal(string $status): bool
     {
@@ -1513,8 +1616,11 @@ class DominaiteClient
      * Refunds a payment, all of it or part of it. The refund runs asynchronously: HTTP 202
      * means queued, not done.
      *
-     * $transactionId is the id createCheckoutSession() or chargePaymentMethod() returned.
-     * Required param: idempotencyKey. Derive it from YOUR refund (a return or credit-note
+     * $transactionId is the id createCheckoutSession() or chargePaymentMethod() returned
+     * (payments key), or, with a terminal key, the `transaction['id']` of a terminal payment
+     * you started with createTerminalPayment(). Each key sees only its own kind: the other
+     * kind answers 404 PAYMENT_NOT_FOUND, and so does a terminal sale until its read shows
+     * `transaction`. Required param: idempotencyKey. Derive it from YOUR refund (a return or credit-note
      * id), never a random value per attempt: the same key always answers the same refundId
      * and never refunds twice, and a replay answers 202 with the refund as it stands now.
      * A missing key throws InvalidArgumentException before anything is sent. Optional:
@@ -1593,7 +1699,8 @@ class DominaiteClient
      * @param string $refundId      The refundId createRefund() returned.
      * @return array{refundId:string,transactionId:string,status:string,amount:?int,currency:string,failureCode:?string,failureMessage:?string,completedAt:?string}
      *
-     * @throws RefundException         PAYMENT_NOT_FOUND or REFUND_NOT_FOUND (HTTP 404): branch on getErrorCode().
+     * @throws RefundException         PAYMENT_NOT_FOUND (no payment of the kind your key refunds) or REFUND_NOT_FOUND
+     *                                 (HTTP 404): branch on getErrorCode().
      * @throws AuthenticationException Wrong/revoked credentials or bad signature (fix config; do not retry).
      * @throws ApiException            Unexpected response.
      * @throws RateLimitException     HTTP 429 - back off (getRetryAfterSeconds()).
@@ -1627,7 +1734,7 @@ class DominaiteClient
      * @param string $transactionId The id createCheckoutSession() or chargePaymentMethod() returned.
      * @return array{transactionId:string,currency:string,refundedAmount:int,refundableAmount:int,refunds:list<array{refundId:string,transactionId:string,status:string,amount:?int,currency:string,failureCode:?string,failureMessage:?string,completedAt:?string}>}
      *
-     * @throws RefundException         PAYMENT_NOT_FOUND (HTTP 404): branch on getErrorCode().
+     * @throws RefundException         PAYMENT_NOT_FOUND (HTTP 404, no payment of the kind your key refunds): branch on getErrorCode().
      * @throws AuthenticationException Wrong/revoked credentials or bad signature (fix config; do not retry).
      * @throws ApiException            Unexpected response.
      * @throws RateLimitException     HTTP 429 - back off (getRetryAfterSeconds()).
@@ -1698,6 +1805,272 @@ class DominaiteClient
         }
 
         return self::unexpected($reply, $unexpected);
+    }
+
+    /**
+     * Starts a card payment on one of your terminals from your register. Answers the new
+     * payment, status pending (HTTP 201), or the same payment on a replay (HTTP 200).
+     * Nothing is charged yet: the Dominaite POS app on the terminal has 90 seconds to take
+     * the request, then the customer pays on the terminal. Follow it with
+     * waitForTerminalPayment().
+     *
+     * Needs a terminal key (scope terminal-payments). Required params: tid (the terminal's
+     * TID, at most 50 characters), amount (int, MINOR units of the gateway's exponent: 10100
+     * is 101.00 EUR, 1500 is 1,500 HUF, see toMinorUnits()), currency (ISO 4217, upper case,
+     * the one the terminal takes) and idempotencyKey. Optional: reference (your own
+     * reference for the sale, at most 64 characters, echoed on reads and webhooks). Any
+     * other key is sent as it is, so a field the API adds later needs no SDK update.
+     *
+     * The Idempotency-Key is required and signed: derive it from your sale (the receipt or
+     * basket id), never per attempt. The same key with the same body answers the same
+     * payment and never starts a second one, so the client sends this call again after a
+     * network failure or a 5xx. The exception is 503 IDENTITY_UNAVAILABLE: it is the route's
+     * own answer, the client never sends it again, and a new attempt needs a new key. A new
+     * key always starts a new payment. A missing key throws InvalidArgumentException before
+     * anything is sent.
+     *
+     * The create and its replay carry no `transaction`: only a read does.
+     *
+     * @param array<string,mixed> $params
+     * @return array{id:string,status:string,tid:string,amount:int,currency:string,reference:?string,terminalReference:string,createdAt:string,expiresAt:string,claimedAt:?string,completedAt:?string,result:?array<string,mixed>,transaction:?array{id:string,status:string,linkedAt:string}}
+     *
+     * @throws TerminalPaymentException A code in TERMINAL_PAYMENT_ERROR_CODES: branch on getErrorCode().
+     *                                 TERMINAL_BUSY (409) is retryable with the SAME key. The
+     *                                 TERMINAL_PAYMENT_NO_DEVICE, _MULTIPLE_DEVICES and
+     *                                 _DEVICE_OFFLINE codes and IDENTITY_UNAVAILABLE (503) mean the
+     *                                 request was cancelled: a retry needs a NEW key.
+     * @throws AuthenticationException Wrong/revoked credentials or bad signature (401), 403
+     *                                 INSUFFICIENT_SCOPE for a key without the scope, or 403
+     *                                 TERMINAL_PAYMENTS_NOT_ENABLED (not switched on for the location).
+     * @throws ApiException            Validation, a plain 404 (terminal payments are off for the
+     *                                 platform) or an unexpected response.
+     * @throws RateLimitException      HTTP 429 - back off (getRetryAfterSeconds()), retry with the same key.
+     * @throws TransportException      Network-level failure or a 5xx (also 503 SERVICE_UNAVAILABLE):
+     *                                 retry WITH the same idempotencyKey - getLastIdempotencyKey().
+     */
+    public function createTerminalPayment(array $params): array
+    {
+        $this->lastIdempotencyKey = null;
+
+        if (!isset($params['tid']) || !is_string($params['tid']) || trim($params['tid']) === '') {
+            throw new \InvalidArgumentException('tid must be the terminal\'s TID, a non-empty string');
+        }
+        if (self::codePoints($params['tid']) > self::TERMINAL_PAYMENT_TID_MAX_CODE_POINTS) {
+            throw new \InvalidArgumentException(
+                'tid must be at most ' . self::TERMINAL_PAYMENT_TID_MAX_CODE_POINTS . ' characters'
+            );
+        }
+        if (!isset($params['amount']) || !is_int($params['amount']) || $params['amount'] <= 0) {
+            throw new \InvalidArgumentException('amount must be a positive integer in MINOR units (e.g. 2500 for 25.00 EUR)');
+        }
+        if (!isset($params['currency']) || !is_string($params['currency'])
+            || preg_match('/^[A-Z]{3}\z/', $params['currency']) !== 1) {
+            throw new \InvalidArgumentException('currency must be a three-letter uppercase ISO 4217 code, e.g. EUR');
+        }
+        if (isset($params['reference'])) {
+            if (!is_string($params['reference'])) {
+                throw new \InvalidArgumentException('reference must be a string');
+            }
+            if (self::codePoints($params['reference']) > self::TERMINAL_PAYMENT_REFERENCE_MAX_CODE_POINTS) {
+                throw new \InvalidArgumentException(
+                    'reference must be at most ' . self::TERMINAL_PAYMENT_REFERENCE_MAX_CODE_POINTS . ' characters'
+                );
+            }
+        }
+        $idempotencyKey = self::normalizeIdempotencyKey($params['idempotencyKey'] ?? null, self::RECORD_KEY_HINT);
+
+        // The known fields first, in the contract's order, then any other key as the caller
+        // sent it. The key is a header, never a body field.
+        $body = ['tid' => $params['tid'], 'amount' => $params['amount'], 'currency' => $params['currency']];
+        if (isset($params['reference'])) {
+            $body['reference'] = $params['reference'];
+        }
+        unset($params['tid'], $params['amount'], $params['currency'], $params['reference'], $params['idempotencyKey']);
+        $body += $params;
+
+        $this->lastIdempotencyKey = $idempotencyKey;
+
+        return self::terminalPaymentReply(
+            $this->send('POST', self::TERMINAL_PAYMENTS_PATH, $body, $idempotencyKey)
+        );
+    }
+
+    /**
+     * Reads one terminal payment. With the option waitSeconds (a whole number, 0 to 25) the
+     * answer is held until the status is final, or until the wait ends with the status as
+     * it is then. Without it the answer is immediate. A long wait is not cut by the client's
+     * timeout option: this call waits at least waitSeconds plus 10 seconds, for each attempt.
+     *
+     * Only the read carries `transaction`, the linked payment record, and only once it is
+     * linked. The status can be any string: an unrecognised one comes back as it was sent
+     * and counts as not final. Fields the API leaves out read as null.
+     *
+     * @param string              $id      The id createTerminalPayment() returned.
+     * @param array<string,mixed> $options waitSeconds (int, 0 to 25). An unknown key throws
+     *                                     InvalidArgumentException.
+     * @return array{id:string,status:string,tid:string,amount:int,currency:string,reference:?string,terminalReference:string,createdAt:string,expiresAt:string,claimedAt:?string,completedAt:?string,result:?array<string,mixed>,transaction:?array{id:string,status:string,linkedAt:string}}
+     *
+     * @throws TerminalPaymentException TERMINAL_PAYMENT_NOT_FOUND (HTTP 404): an id that is not
+     *                                 yours, or at another location than your key's.
+     * @throws AuthenticationException Wrong/revoked credentials or bad signature (fix config; do not retry).
+     * @throws ApiException            Unexpected response.
+     * @throws RateLimitException      HTTP 429 - back off (getRetryAfterSeconds()).
+     * @throws TransportException      Network-level failure or a 5xx (safe to retry).
+     */
+    public function getTerminalPayment(string $id, array $options = []): array
+    {
+        $unknown = array_diff(array_keys($options), ['waitSeconds']);
+        if ($unknown !== []) {
+            throw new \InvalidArgumentException('Unknown option ' . implode(', ', $unknown) . '; the option is waitSeconds');
+        }
+        $normalized = self::normalizeTerminalPaymentId($id);
+        $waitSeconds = $options['waitSeconds'] ?? null;
+        if ($waitSeconds !== null
+            && (!is_int($waitSeconds) || $waitSeconds < 0 || $waitSeconds > self::TERMINAL_PAYMENT_MAX_WAIT_SECONDS)) {
+            throw new \InvalidArgumentException(
+                'waitSeconds must be a whole number from 0 to ' . self::TERMINAL_PAYMENT_MAX_WAIT_SECONDS
+            );
+        }
+
+        // GET signs the path WITHOUT the query string, an EMPTY idempotency key and an EMPTY body.
+        $path = self::TERMINAL_PAYMENTS_PATH . '/' . $normalized;
+        if ($waitSeconds === null) {
+            return self::terminalPaymentReply($this->send('GET', $path, null, ''));
+        }
+
+        $this->callTimeoutMs = max($this->timeoutMs, $waitSeconds * 1000 + self::LONG_POLL_MARGIN_MS);
+        try {
+            return self::terminalPaymentReply($this->send('GET', $path . '?waitSeconds=' . $waitSeconds, null, ''));
+        } finally {
+            $this->callTimeoutMs = null;
+        }
+    }
+
+    /**
+     * Reads a terminal payment with the long poll, again and again, until its status is one
+     * of TERMINAL_PAYMENT_FINAL_STATUSES, and returns that payment. By default it gives up
+     * 400 seconds after the call (option giveUpAfterMs, in milliseconds, 0 or more; 0 reads
+     * once).
+     *
+     * A final status is a result, never an exception: approved, declined, cancelled, expired
+     * and unknown all return. `unknown` means the terminal may have charged the card and we
+     * do not know yet. Do not charge the customer again by any other way (another request,
+     * another terminal, cash) until you know. It can still move to approved or declined:
+     * read it again later with getTerminalPayment().
+     *
+     * The limit is checked between reads, so one read can run past it: a long poll holds up
+     * to 25 seconds, and the client's retries on a network error or a 5xx add more. If the
+     * limit passes first, the last payment read is returned with a status that is not final:
+     * check it before you act on it. A status this SDK does not know counts as not final.
+     *
+     * An exception thrown here does not mean the payment failed: it may still be live on
+     * the terminal. Read it again, and never start a second one for the sale.
+     *
+     * @param string              $id      The id createTerminalPayment() returned.
+     * @param array<string,mixed> $options giveUpAfterMs (int or float, 0 or more). The overall
+     *                                     limit, checked between reads: one read can run past
+     *                                     it. An unknown key throws InvalidArgumentException.
+     * @return array{id:string,status:string,tid:string,amount:int,currency:string,reference:?string,terminalReference:string,createdAt:string,expiresAt:string,claimedAt:?string,completedAt:?string,result:?array<string,mixed>,transaction:?array{id:string,status:string,linkedAt:string}}
+     *
+     * @throws TerminalPaymentException TERMINAL_PAYMENT_NOT_FOUND (HTTP 404).
+     * @throws AuthenticationException  Wrong/revoked credentials or bad signature (fix config; do not retry).
+     * @throws ApiException             Unexpected response.
+     * @throws RateLimitException       HTTP 429 - back off (getRetryAfterSeconds()).
+     * @throws TransportException       Network-level failure or a 5xx on a read, after the client's retries.
+     */
+    public function waitForTerminalPayment(string $id, array $options = []): array
+    {
+        $unknown = array_diff(array_keys($options), ['giveUpAfterMs']);
+        if ($unknown !== []) {
+            throw new \InvalidArgumentException('Unknown option ' . implode(', ', $unknown) . '; the option is giveUpAfterMs');
+        }
+        $normalized = self::normalizeTerminalPaymentId($id);
+        $giveUpAfterMs = $options['giveUpAfterMs'] ?? self::DEFAULT_TERMINAL_PAYMENT_WAIT_MS;
+        if ((!is_int($giveUpAfterMs) && !is_float($giveUpAfterMs)) || !is_finite((float) $giveUpAfterMs) || $giveUpAfterMs < 0) {
+            throw new \InvalidArgumentException('giveUpAfterMs must be a number of milliseconds, 0 or more');
+        }
+
+        $deadline = $this->nowMs() + $giveUpAfterMs;
+        while (true) {
+            $started = $this->nowMs();
+            $waitSeconds = (int) min(
+                self::TERMINAL_PAYMENT_MAX_WAIT_SECONDS,
+                ceil(max(0, $deadline - $started) / 1000)
+            );
+            $payment = $this->getTerminalPayment($normalized, ['waitSeconds' => $waitSeconds]);
+            $now = $this->nowMs();
+            if (in_array($payment['status'], self::TERMINAL_PAYMENT_FINAL_STATUSES, true) || $now >= $deadline) {
+                return $payment;
+            }
+            // A read that came back at once without a final status must not turn into a tight loop.
+            if ($now - $started < self::TERMINAL_PAYMENT_MIN_POLL_MS) {
+                $this->sleepMs((int) min(self::TERMINAL_PAYMENT_MIN_POLL_MS, $deadline - $now));
+            }
+        }
+    }
+
+    /**
+     * A terminal payment reply: the payment on a 2xx, a TerminalPaymentException for the
+     * route's codes on a 4xx (and IDENTITY_UNAVAILABLE on its 503), and the generic reading
+     * otherwise.
+     *
+     * @param array{status:int,envelope:array<string,mixed>,payload:array<string,mixed>,error:array<string,mixed>} $reply
+     * @return array<string,mixed>
+     */
+    private static function terminalPaymentReply(array $reply): array
+    {
+        $data = $reply['envelope']['data'] ?? null;
+        if ($reply['status'] < 300 && is_array($data)
+            && is_string($data['id'] ?? null) && is_string($data['status'] ?? null)) {
+            return self::terminalPayment($data);
+        }
+
+        $errorCode = $reply['error']['code'] ?? null;
+        if (is_string($errorCode) && in_array($errorCode, self::TERMINAL_PAYMENT_ERROR_CODES, true)
+            && (($reply['status'] >= 400 && $reply['status'] < 500)
+                || ($reply['status'] >= 500 && $errorCode === self::IDENTITY_UNAVAILABLE))) {
+            throw new TerminalPaymentException(
+                $reply['status'],
+                (string) ($reply['error']['message'] ?? 'The terminal payment request was refused.'),
+                $errorCode,
+                $reply['envelope'],
+                $reply['requestId'] ?? null
+            );
+        }
+        if ($reply['status'] >= 400) {
+            throw self::rejection($reply);
+        }
+
+        throw self::unexpected($reply, 'The API answered the terminal payment without a payment body');
+    }
+
+    /**
+     * The terminal payment as one shape. The gateway leaves out fields that have no value,
+     * so reference, claimedAt, completedAt, result and transaction read as null here, like
+     * the other optional fields of this SDK. result is an empty array for an `unknown` the
+     * terminal never reported, and null when the API sent none. Anything else the gateway
+     * sends is carried through, and an unknown status stays as sent.
+     *
+     * @param array<string,mixed> $data
+     * @return array<string,mixed>
+     */
+    private static function terminalPayment(array $data): array
+    {
+        $data['id'] = (string) $data['id'];
+        $data['status'] = (string) $data['status'];
+        $data['tid'] = (string) ($data['tid'] ?? '');
+        $data['amount'] = is_int($data['amount'] ?? null) ? $data['amount'] : (int) ($data['amount'] ?? 0);
+        $data['currency'] = (string) ($data['currency'] ?? '');
+        $data['reference'] = is_string($data['reference'] ?? null) ? $data['reference'] : null;
+        $data['terminalReference'] = (string) ($data['terminalReference'] ?? '');
+        $data['createdAt'] = (string) ($data['createdAt'] ?? '');
+        $data['expiresAt'] = (string) ($data['expiresAt'] ?? '');
+        $data['claimedAt'] = is_string($data['claimedAt'] ?? null) ? $data['claimedAt'] : null;
+        $data['completedAt'] = is_string($data['completedAt'] ?? null) ? $data['completedAt'] : null;
+        $data['result'] = is_array($data['result'] ?? null) ? $data['result'] : null;
+        $data['transaction'] = is_array($data['transaction'] ?? null) ? $data['transaction'] : null;
+
+        return $data;
     }
 
     /**
@@ -2372,6 +2745,12 @@ class DominaiteClient
         return $normalized;
     }
 
+    /** A terminal payment id goes into the signed path in lowercase hyphenated form. */
+    private static function normalizeTerminalPaymentId(string $id): string
+    {
+        return self::normalizeUuid($id, 'id must be the terminal payment id returned by createTerminalPayment()');
+    }
+
     /** A transaction id goes into the signed path in lowercase hyphenated form. */
     private static function normalizeTransactionId(string $transactionId): string
     {
@@ -2718,7 +3097,7 @@ class DominaiteClient
         $options = [
             CURLOPT_CUSTOMREQUEST => $method,
             CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_TIMEOUT_MS => $this->timeoutMs,
+            CURLOPT_TIMEOUT_MS => $this->attemptTimeoutMs(),
             // Some edges block requests without a real User-Agent - always send one.
             CURLOPT_USERAGENT => $this->userAgent,
             CURLOPT_HTTPHEADER => $headers,
@@ -2745,7 +3124,7 @@ class DominaiteClient
                 return strlen($header);
             },
         ];
-        if ($this->timeoutMs < 1000) {
+        if ($this->attemptTimeoutMs() < 1000) {
             // Below one second curl needs this, or the name lookup ignores the limit.
             $options[CURLOPT_NOSIGNAL] = true;
         }
@@ -2766,6 +3145,24 @@ class DominaiteClient
             'error' => $completed === false && !$oversized ? $error : null,
             'oversized' => $oversized,
         ];
+    }
+
+    /**
+     * The time limit of one attempt in milliseconds: the client's timeout, or more for a
+     * terminal payment long poll. Protected so a test can read what exchange() would use.
+     */
+    protected function attemptTimeoutMs(): int
+    {
+        return $this->callTimeoutMs ?? $this->timeoutMs;
+    }
+
+    /**
+     * A monotonic clock in milliseconds, for the time limit of waitForTerminalPayment().
+     * Protected so tests can run the wait on a fake clock.
+     */
+    protected function nowMs(): int
+    {
+        return intdiv(hrtime(true), 1000000);
     }
 
     /**
@@ -2908,6 +3305,10 @@ class DominaiteClient
         if ($errorCode === self::INSUFFICIENT_SCOPE) {
             return 'This API key does not hold the scope this route needs. The signature was valid, so the '
                 . 'key id, secret and clock are fine. Use a key issued with that scope.' . $detail;
+        }
+        if ($errorCode === self::TERMINAL_PAYMENTS_NOT_ENABLED) {
+            return 'Terminal payments are not switched on for the terminal\'s location. Nothing was created. '
+                . 'An Owner or Admin of your account switches them on in the location\'s settings.';
         }
         if ($errorCode === self::VERIFY_ONLY_NOT_ENABLED) {
             return 'Verify-only sessions are not switched on for this account. We switch it on for your '

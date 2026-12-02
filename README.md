@@ -90,8 +90,15 @@ Each key holds scopes. The scopes decide which routes the key can call:
 - `transactions:read`: `listTransactions()`.
 - `webhooks:manage`: `createWebhookEndpoint()`, `listWebhookEndpoints()` and
   `deleteWebhookEndpoint()`.
+- `terminal-payments`: `createTerminalPayment()`, `getTerminalPayment()` and
+  `waitForTerminalPayment()`. A register key (terminal key) holds this scope alone. See
+  [Register payments](#register-payments-terminal-payments).
 
-A `payments` key never holds the other two scopes. A payments key always gets HTTP 403
+A terminal key holds `terminal-payments` alone. Besides the three terminal payment methods, it
+can call `ping()`, `getIntegrationContract()` and the three refund methods. Every other route
+answers it 403 `INSUFFICIENT_SCOPE`.
+
+A `payments` key never holds the other scopes. A payments key always gets HTTP 403
 `INSUFFICIENT_SCOPE` on the methods of those scopes. Use a separate reporting key for them, in
 a second client. If your dashboard has no reporting key section, ask us (Dominaite support)
 for the key. A reporting key covers your whole account. We cannot bind it to a storefront or
@@ -115,6 +122,10 @@ These features work only after we switch them on for your account: ask us (Domin
 - Verify-only: a session with `'verifyOnly' => true`. Without this switch, the API answers
   HTTP 403 `VERIFY_ONLY_NOT_ENABLED`.
 - Card fields: enabled per merchant on request (see "Card fields").
+- Terminal payments: an Owner or Admin of your account switches them on per location, in the
+  location's settings. Without it, `createTerminalPayment()` answers 403
+  `TERMINAL_PAYMENTS_NOT_ENABLED`, thrown as `AuthenticationException`. See
+  [Register payments](#register-payments-terminal-payments).
 
 The webhook endpoint methods and `listTransactions()` need a second key, the reporting key (see
 "Scopes" above). A payments key always gets HTTP 403 `INSUFFICIENT_SCOPE` on these methods.
@@ -446,6 +457,10 @@ Events: `payment.succeeded`, `payment.failed`, `payment.requires_capture`,
 `payment.cancelled`, `payment.abandoned`, `payment.refunded`, `payment.disputed`
 (`DominaiteClient::PAYMENT_WEBHOOK_EVENTS`). The subscription events are in
 `RECURRING_WEBHOOK_EVENTS` and the verify-only ones in `VERIFICATION_WEBHOOK_EVENTS`.
+On a payment taken on a terminal that you started with `createTerminalPayment()`,
+`payment.succeeded` and `payment.failed` carry `data.terminalPayment` (`id`, `terminalReference`
+and `reference`, null when you sent none). It is absent on every other event, so read it as
+`$event['data']['terminalPayment'] ?? null`.
 `payment.succeeded` is the only one that means money in hand. In-flight states (`pending`,
 `processing`) are not webhooked, so drive that part of your UX from the session status.
 
@@ -1008,15 +1023,19 @@ or an abandoned session it stays `pending`. To follow the agreement after that, 
 
 ## Refunds
 
-`createRefund()` refunds a payment, all of it or part of it. `$transactionId` is the id
-`createCheckoutSession()` or `chargePaymentMethod()` returned; only card-not-present payments
-of your own account can be refunded, any other id is `PAYMENT_NOT_FOUND`. A refund is always
+`createRefund()` refunds a payment, all of it or part of it. With a payments key,
+`$transactionId` is the id `createCheckoutSession()` or `chargePaymentMethod()` returned, and
+only online (card-not-present) payments of your own account can be refunded. With a terminal
+key, it is the `transaction['id']` of a terminal payment you started with
+`createTerminalPayment()`. Each key gets 404 `PAYMENT_NOT_FOUND` for a payment of the other
+kind: a payments key for a terminal sale, a terminal key for an online payment. A refund is always
 in the payment's currency, and the amount is in minor units by the same rules as a payment
 (see [Amounts are minor units](#amounts-are-minor-units)).
 
-`createRefund()` on a payment made on a terminal answers 404 `PAYMENT_NOT_FOUND`. You can
-refund at most the paid amount. Whoever holds your payments key can refund, so keep that key
-on your server.
+Until `getTerminalPayment()` shows `transaction`, the refund of a terminal sale answers the same
+404. A key bound to one location refunds only the sales of its location. You can refund at
+most the paid amount. Whoever holds a key can refund the payments that key sees, so keep the
+key on your server.
 
 ```php
 use Dominaite\Exception\RefundException;
@@ -1042,7 +1061,7 @@ try {
         case 'DUPLICATE_REQUEST':       // 409: this key is in flight, retry the SAME key shortly
             break;
         case 'IDEMPOTENCY_KEY_REUSED':  // 422: the key was used for a different refund, a bug on your side
-        case 'PAYMENT_NOT_FOUND':       // 404: not a card-not-present payment of yours
+        case 'PAYMENT_NOT_FOUND':       // 404: no payment of the kind your key refunds
             break;
     }
 }
@@ -1099,7 +1118,133 @@ $list = $client->listRefunds($transactionId);
   first.
 - `refundedAmount` also counts refunds made in the dashboard. `refundableAmount` is what a new
   refund can take now.
-- An unknown payment is a `RefundException` with `PAYMENT_NOT_FOUND`.
+- A payment of the other kind (online for a terminal key, terminal for a payments key), or an
+  unknown one, is a `RefundException` with `PAYMENT_NOT_FOUND`.
+
+## Register payments (terminal payments)
+
+Your register can ask one of your card terminals to take a card payment. The register creates the
+request, the Dominaite POS app on the terminal takes it, and the customer pays on the terminal.
+These calls need a register key (a terminal key) with the `terminal-payments` scope. That key can
+call only the terminal payment calls, plus `ping()`, `getIntegrationContract()` and the three
+refund methods (see [Refunds](#refunds)). A payments key gets 403 `INSUFFICIENT_SCOPE` here.
+
+```sh
+export DOMINAITE_TERMINAL_KEY_ID=dmk_...
+export DOMINAITE_TERMINAL_SECRET=dms_...
+export DOMINAITE_BASE_URL=https://api.staging.dominaite.com/payments
+```
+
+```php
+use Dominaite\DominaiteClient;
+use Dominaite\Exception\TerminalPaymentException;
+
+$client = new DominaiteClient(
+    getenv('DOMINAITE_TERMINAL_KEY_ID'),
+    getenv('DOMINAITE_TERMINAL_SECRET'),
+    getenv('DOMINAITE_BASE_URL')
+);
+
+try {
+    $payment = $client->createTerminalPayment([
+        'tid'            => 'T0001234',      // the TID you see on the terminal
+        'amount'         => 10100,           // minor units: 101.00 EUR
+        'currency'       => 'EUR',
+        'reference'      => 'receipt-1042',  // optional, your own reference
+        'idempotencyKey' => DominaiteClient::orderIdempotencyKey('terminal', 'receipt-1042', 10100, 'EUR'),
+    ]);
+
+    // Reads again and again (25 second long polls) until the status is final.
+    $result = $client->waitForTerminalPayment($payment['id']);
+
+    switch ($result['status']) {
+        case 'approved':
+            // Paid. $result['result'] can have the card scheme and the masked card number.
+            // $result['transaction'] is the payment record. It can arrive later than the
+            // status: read the payment again with getTerminalPayment($payment['id']).
+            break;
+        case 'declined':   // the terminal reported no charge
+        case 'expired':    // no app took the request within 90 seconds
+        case 'cancelled':  // no app took the request, and none can take it now
+            // Read $result['transaction'] before you take another payment: a payment record
+            // that shows a charge wins. A new attempt needs a NEW idempotency key.
+            break;
+        case 'unknown':
+            // The terminal may have charged the card. Do NOT charge again by any other way.
+            // Read the payment again later with getTerminalPayment($payment['id']).
+            break;
+        default:
+            // The time limit passed first, or a status this SDK does not know: not final.
+    }
+} catch (TerminalPaymentException $e) {
+    if ($e->getErrorCode() === 'TERMINAL_BUSY') {
+        // Another request is on this terminal. Retry with the SAME key once it ended.
+    }
+}
+```
+
+The three calls:
+
+- `createTerminalPayment(['tid' => ..., 'amount' => ..., 'currency' => ..., 'reference' => ...,
+  'idempotencyKey' => ...])` returns the new payment in status `pending` (HTTP 201). The
+  `Idempotency-Key` is required and signed. Derive it from your sale, never per attempt. The same
+  key with the same body answers the same payment (HTTP 200) and never starts a second one, so the
+  client sends this call again after a network failure or a 5xx. The exception is 503
+  `IDENTITY_UNAVAILABLE`: it is the route's own answer, the client never sends it again, and a new
+  attempt needs a new key. A new key always starts a new payment. `amount` is minor units, like a
+  checkout session.
+- `getTerminalPayment($id, ['waitSeconds' => 25])` reads one payment. `waitSeconds` is a whole
+  number from 0 to 25: the answer is held until the status is final, or until the wait ends. A call
+  with `waitSeconds` is not cut by the `timeout` option: each attempt waits at least `waitSeconds`
+  plus 10 seconds. Only a read carries `transaction`, the linked payment record
+  (`transaction['id']` is the `data.transactionId` of the `payment.*` webhooks).
+- `waitForTerminalPayment($id, ['giveUpAfterMs' => 400000])` reads with the 25 second long poll
+  until the status is final. The default limit is 400000 ms: the terminal app has 90 seconds to
+  take the request and 300 seconds for the result. The limit is checked between reads, so one read
+  can run past it: a long poll holds up to 25 seconds, and the client's retries on a network error
+  or a 5xx add more. If the limit passes first, it returns the last payment it read, and that
+  status is not final. An exception thrown here does not mean the payment failed: read the payment
+  again, and never start a second one for the sale.
+
+Fields the API leaves out (`reference`, `claimedAt`, `completedAt`, `result`, `transaction`) read
+as `null`. `result` is an empty array for an `unknown` the terminal never reported.
+
+`status` is one of `DominaiteClient::TERMINAL_PAYMENT_STATUSES`: `pending`, `claimed`, or one of
+`DominaiteClient::TERMINAL_PAYMENT_FINAL_STATUSES`: `approved`, `declined`, `unknown`, `cancelled`,
+`expired`. A final status is a result, not an exception, and the wait helper never throws for one.
+The status is open: a value this SDK does not know comes back as sent, and counts as not final.
+These statuses are separate from the checkout statuses. Do not use `isPaid()` or `isTerminal()` for
+a terminal payment (`cancelled` is a status in both lists, with another meaning): use
+`TERMINAL_PAYMENT_FINAL_STATUSES`.
+
+**`unknown` ends the wait, not the question about the money.** The terminal may have charged the
+card and we do not know yet. Do not charge the customer again by any other way (another request,
+another terminal, cash) until you know. Read the payment again later: it can still move to
+`approved` or `declined`. `declined`, `expired` and `cancelled` say what the terminal reported
+(no charge, or no app took the request). They do not prove the card was not charged: if
+`transaction` shows a charge, the payment record wins.
+
+When a route refuses the request, the SDK throws `TerminalPaymentException` (an `ApiException`)
+with `getErrorCode()`, `getHttpStatus()` and `isRetryable()`:
+
+| `getErrorCode()` | HTTP | What to do |
+|---|---|---|
+| `TERMINAL_BUSY` | 409 | Another request on this terminal is pending or claimed. Read your own earlier attempt, or retry with the **same** key once it ended, for at most 390 seconds. `isRetryable()` is true. |
+| `TERMINAL_NOT_FOUND` | 404 | No terminal of yours with this TID, or at another location than your key. |
+| `TERMINAL_NOT_IN_POS_MODE` | 409 | The terminal does not take payments from the Dominaite POS app. |
+| `TERMINAL_PAYMENT_CURRENCY_MISMATCH` | 422 | The currency is not the one the terminal takes. |
+| `TERMINAL_PAYMENT_NO_DEVICE`, `TERMINAL_PAYMENT_MULTIPLE_DEVICES`, `TERMINAL_PAYMENT_DEVICE_OFFLINE` | 409 | The app cannot take the request. It was created and cancelled. Fix the cause, then use a **new** key. |
+| `IDENTITY_UNAVAILABLE` | 503 | The terminal could not be reached. The request was cancelled. Use a **new** key. The client does not retry it. |
+| `TERMINAL_PAYMENT_NOT_FOUND` | 404 | Read only: no payment with this id under your account. |
+| `INVALID_CURRENCY` | 400 | The currency is not an ISO 4217 code we know. |
+| `IDEMPOTENCY_KEY_REQUIRED`, `IDEMPOTENCY_KEY_REUSED` | 400, 422 | The key was missing or too long, or it was first used for another tid, amount, currency or reference. |
+
+These codes arrive as other exceptions. `AuthenticationException` carries the 403 codes
+`TERMINAL_PAYMENTS_NOT_ENABLED` (an Owner or Admin switches terminal payments on in the
+location's settings) and `INSUFFICIENT_SCOPE`. A 503 `SERVICE_UNAVAILABLE` is a
+`TransportException` that the client retries with the same key. While terminal payments are off
+for the platform, the create answers a plain `ApiException` with HTTP 404 and no code.
+`DominaiteClient::TERMINAL_PAYMENT_ERROR_CODES` lists every code.
 
 ## List your transactions
 
