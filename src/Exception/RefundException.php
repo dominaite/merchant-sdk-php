@@ -7,7 +7,10 @@ namespace Dominaite\Exception;
 /**
  * The gateway answered createRefund() or getRefund() with one of the refund error codes
  * (DominaiteClient::REFUND_ERROR_CODES) instead of a refund. Branch on getErrorCode():
- * - PAYMENT_NOT_FOUND (404): no card-not-present payment with this id under your account.
+ * - PAYMENT_NOT_FOUND (404): no payment of the kind your key refunds with this id under your
+ *   account. A payments key sees online (card-not-present) payments only. A terminal key sees
+ *   only the sales its own terminal payments started, and only once the terminal payment
+ *   shows `transaction`.
  * - REFUND_NOT_FOUND (404, getRefund() only): the refund may not be picked up yet right
  *   after the 202. Retryable: poll again for up to 60 seconds, after that the id is unknown.
  * - PAYMENT_NOT_REFUNDABLE (422): not paid, already fully refunded, or everything left is
