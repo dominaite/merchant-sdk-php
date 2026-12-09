@@ -3,7 +3,7 @@
 Versions follow semver. The package installs from git tags, so a version exists once its
 `v` tag does.
 
-## 0.8.0 (unreleased)
+## 0.8.0
 
 - `createCheckoutSession()` takes `skipPayerFields`, a list of payer fields the checkout
   widget must not ask for: `firstName`, `lastName`, `phone`, `address`, `city`, `postalCode`,
