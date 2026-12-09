@@ -1272,7 +1272,7 @@ and what to do about it.
 
 Composer's caret constraint stops at the minor version on 0.x: `^0.6` allows 0.6.1 but not
 0.7.0. So `composer update` never takes you to a release that can break your code. Upgrade on
-purpose with `composer require dominaite/merchant-sdk:^0.7`, and read `CHANGELOG.md` first.
+purpose with `composer require dominaite/merchant-sdk:^0.8`, and read `CHANGELOG.md` first.
 
 The SDK needs PHP 7.4 or later with `ext-curl`, `ext-json` and `ext-mbstring`. CI tests it on
 PHP 7.4 and PHP 8.3.
