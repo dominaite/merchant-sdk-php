@@ -3,6 +3,17 @@
 Versions follow semver. The package installs from git tags, so a version exists once its
 `v` tag does.
 
+## 0.8.0 (unreleased)
+
+- `createCheckoutSession()` takes `skipPayerFields`, a list of payer fields the checkout
+  widget must not ask for: `firstName`, `lastName`, `phone`, `address`, `city`, `postalCode`,
+  `state`. The SDK sends it as given and leaves it off when you do not pass it. The API
+  refuses any other value with a 400 `INVALID_SELECTION`. Needs the gateway release that
+  accepts the field.
+- Docs: `'saveCard' => false` now also hides the checkout's save-card checkbox, and
+  `'saveCard' => true` pre-ticks and hides it. Leave `saveCard` out to show the checkbox on a
+  one-off payment.
+
 ## 0.7.0
 
 Breaking:
