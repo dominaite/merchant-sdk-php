@@ -777,6 +777,31 @@ read it with `$session['clientSecret'] ?? null`.
 The page saying "success" is not proof of payment. Mark the order paid only from the
 `payment.succeeded` webhook or a `getStatus()` read, exactly as with the widget.
 
+## Skip payer fields
+
+The widget asks the payer for the fields you do not send in `customer`. To keep it from
+asking for some of them, even when you do not have them, pass `skipPayerFields`:
+
+```php
+$session = $client->createCheckoutSession([
+    'amount'          => 2500,
+    'currency'        => 'EUR',
+    'orderReference'  => 'order-1042',
+    'idempotencyKey'  => DominaiteClient::orderIdempotencyKey('checkout', 'order-1042', 2500, 'EUR'),
+    'customer'        => ['email' => 'ana@example.com'],
+    'skipPayerFields' => ['firstName', 'lastName', 'phone', 'address', 'city', 'postalCode', 'state'],
+]);
+```
+
+- Allowed values: `firstName`, `lastName`, `phone`, `address`, `city`, `postalCode`, `state`.
+  The API refuses any other value with a 400 `INVALID_SELECTION` on `skipPayerFields`. The SDK
+  does not check the values.
+- Email cannot be skipped on a card payment. Send `customer.email`, or the widget asks for it.
+- A field you send in `customer` is hidden anyway. List only the ones you do not have.
+- With all seven listed and `customer.email` sent, the widget asks only for the card.
+- Widget only: card fields never ask for these.
+- The SDK leaves `skipPayerFields` off the request when you do not pass it.
+
 ## Stored payment methods (recurring)
 
 Pass `'saveCard' => true` when you create a session and, once that payment is approved, the
@@ -785,6 +810,12 @@ gateway keeps the card on file. You never see the card number or the provider to
 the `brand`, the `last4` and the expiry, and that `id` is what you charge and revoke with. Store
 it against your customer. (`paymentMethod` on the same status is something else: the gateway's
 string category of how the payer paid, `card`, `wallet` and so on.)
+
+`'saveCard' => true` also tells the checkout that the cardholder consented on your page: the
+checkout's own save-card checkbox is pre-ticked and hidden. `'saveCard' => false` makes a
+one-off payment and hides that checkbox, so the payer is never offered card saving. Leave
+`saveCard` out for a one-off payment where the checkout shows the checkbox. It is forced on
+when you send `agreementId`.
 
 `saveCard` works on every account. `chargePaymentMethod()` works only after we switch
 stored-card charges on for your account. Until then, the API answers HTTP 503
