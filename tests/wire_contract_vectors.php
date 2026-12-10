@@ -163,6 +163,7 @@ $groups = [
     'storefront' => DominaiteClient::STOREFRONT_ERROR_CODES,
     'transient' => DominaiteClient::TRANSIENT_ERROR_CODES,
     'validation' => DominaiteClient::FIELD_VALIDATION_CODES,
+    'versioning' => DominaiteClient::VERSIONING_ERROR_CODES,
 ];
 foreach ($groups as $group => $codes) {
     check("the $group list is exactly the contract $group group, in order",
@@ -173,6 +174,12 @@ foreach ($groups as $group => $codes) {
 }
 foreach ($wire['errorCodes']['auth'] ?? [] as $entry) {
     check("the contract's {$entry['code']} is HTTP 401", (string) $entry['httpStatus'], '401');
+}
+check('constant UNSUPPORTED_API_VERSION carries its own wire spelling',
+    DominaiteClient::UNSUPPORTED_API_VERSION, 'UNSUPPORTED_API_VERSION');
+foreach ($wire['errorCodes']['versioning'] ?? [] as $entry) {
+    check("the contract's {$entry['code']} is HTTP 400", (string) $entry['httpStatus'], '400');
+    check("the contract's {$entry['code']} is not retryable", var_export($entry['retry'], true), 'false');
 }
 check('constant MERCHANT_API_UNAVAILABLE carries its own wire spelling',
     DominaiteClient::MERCHANT_API_UNAVAILABLE, 'MERCHANT_API_UNAVAILABLE');
@@ -185,6 +192,7 @@ $sdkCodes = array_merge(
     DominaiteClient::AUTHORIZATION_ERROR_CODES,
     DominaiteClient::AUTHENTICATION_ERROR_CODES,
     DominaiteClient::TRANSIENT_ERROR_CODES,
+    DominaiteClient::VERSIONING_ERROR_CODES,
     DominaiteClient::FIELD_VALIDATION_CODES,
     DominaiteClient::CHARGE_ERROR_CODES,
     DominaiteClient::REVOKE_ERROR_CODES,

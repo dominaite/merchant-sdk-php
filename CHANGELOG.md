@@ -3,6 +3,13 @@
 Versions follow semver. The package installs from git tags, so a version exists once its
 `v` tag does.
 
+## 0.9.0 (unreleased)
+
+### Added
+
+- The SDK knows the error code `UNSUPPORTED_API_VERSION` (400, not retried), from contract
+  version 2026-10-17: `DominaiteClient::UNSUPPORTED_API_VERSION` and `VERSIONING_ERROR_CODES`.
+
 ## 0.8.0
 
 - `createCheckoutSession()` takes `skipPayerFields`, a list of payer fields the checkout

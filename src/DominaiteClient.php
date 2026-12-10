@@ -314,6 +314,22 @@ class DominaiteClient
         'IP_NOT_ALLOWED',
     ];
 
+    /**
+     * HTTP 400: the request carried a Dominaite-Version header whose value is not a known
+     * API version. Nothing ran. The raw error has params.requested and params.supported.
+     * Not retryable: send a supported version, or no header. This SDK does not send that
+     * header. Arrives as an ApiException.
+     */
+    public const UNSUPPORTED_API_VERSION = 'UNSUPPORTED_API_VERSION';
+
+    /**
+     * The API version codes the gateway publishes, in the contract's order. Each is an
+     * HTTP 400 and arrives as an ApiException. None is retryable.
+     */
+    public const VERSIONING_ERROR_CODES = [
+        self::UNSUPPORTED_API_VERSION,
+    ];
+
     /** HTTP 503: the API cannot serve the request right now. Nothing changed; retry later. */
     public const MERCHANT_API_UNAVAILABLE = 'MERCHANT_API_UNAVAILABLE';
 
