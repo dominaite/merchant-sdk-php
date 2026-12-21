@@ -9,6 +9,24 @@ Versions follow semver. The package installs from git tags, so a version exists 
 
 - The SDK knows the error code `UNSUPPORTED_API_VERSION` (400, not retried), from contract
   version 2026-10-17: `DominaiteClient::UNSUPPORTED_API_VERSION` and `VERSIONING_ERROR_CODES`.
+- Register payments (terminal payments): `createTerminalPayment()`, `getTerminalPayment()` and
+  `waitForTerminalPayment()`. They need a register key with the `terminal-payments` scope.
+  `waitForTerminalPayment()` reads with the 25 second long poll until the status is final, and
+  returns on every final status, `unknown` included. `unknown` means the card may be charged:
+  do not charge again, read the payment again later. An answer with no `status` throws
+  `ApiException` with `UNEXPECTED_RESPONSE`.
+- `TERMINAL_PAYMENT_STATUSES`, `TERMINAL_PAYMENT_FINAL_STATUSES`, `TERMINAL_PAYMENT_ERROR_CODES`
+  and `TerminalPaymentException`. The statuses are separate from the checkout statuses. Do not
+  use `isPaid()` or `isTerminal()` for a terminal payment (`cancelled` is in both lists): use
+  `TERMINAL_PAYMENT_FINAL_STATUSES`.
+- `data.terminalPayment` on the `payment.succeeded` and `payment.failed` webhook data.
+- A 403 `TERMINAL_PAYMENTS_NOT_ENABLED` is an `AuthenticationException` with a message that says
+  where to switch terminal payments on.
+- A terminal key refunds the sales its own terminal payments started, through
+  `transaction['id']`. Each key gets 404 `PAYMENT_NOT_FOUND` for a payment of the other kind.
+- A cancelled terminal payment carries `cancelReason` (null when the API sends none), and
+  `TerminalPaymentException::retryWithNewKey()` is true for `TERMINAL_PAYMENT_DEVICE_OFFLINE` and
+  `IDENTITY_UNAVAILABLE`.
 
 ## 0.8.0
 

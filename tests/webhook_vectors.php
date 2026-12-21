@@ -216,4 +216,16 @@ check('a retired card carries hard_decline', (string) ($retiredCard['retiredReas
 check('hard_decline is in the retired reason vocabulary',
     in_array($retiredCard['retiredReason'] ?? null, DominaiteClient::STORED_PAYMENT_METHOD_RETIRED_REASON_VOCABULARY, true) ? 'in vocabulary' : 'not', 'in vocabulary');
 
+// A payment taken on a terminal that the register started carries data.terminalPayment
+// (id, terminalReference, optional reference). Every other event leaves it out.
+$terminalBody = '{"id":"4b1d7e2a-6c3f-4a8e-9d05-7e2f1a3b5c60","type":"payment.succeeded","apiVersion":"2026-09-25","createdAt":"2026-12-01T10:00:20Z","data":{"transactionId":"6c2e8a4f-1b3d-4f5a-9c7e-0d2b4f6a8c1e","status":"succeeded","amount":10100,"currency":"EUR","terminalPayment":{"id":"3f2b8c1e-9a4d-4e6f-8b7a-1c2d3e4f5a6b","terminalReference":"TP0123456789ABCDEF","reference":"receipt-1042"}}}';
+$terminalHeader = 't=' . $timestamp . ',v1=' . hash_hmac('sha256', $timestamp . '.' . $terminalBody, $secret);
+check('a terminal payment delivery verifies', verdict($terminalBody, $terminalHeader, $secret, 300, $timestamp), 'true');
+$terminalEvent = json_decode($terminalBody, true);
+$terminalPayment = $terminalEvent['data']['terminalPayment'] ?? null;
+check('data.terminalPayment carries the payment id, the terminal reference and the reference',
+    json_encode([$terminalPayment['id'] ?? null, $terminalPayment['terminalReference'] ?? null, $terminalPayment['reference'] ?? null]),
+    '["3f2b8c1e-9a4d-4e6f-8b7a-1c2d3e4f5a6b","TP0123456789ABCDEF","receipt-1042"]');
+check('an event without it reads as null', var_export(json_decode($body, true)['data']['terminalPayment'] ?? null, true), 'NULL');
+
 exit($failures === 0 ? 0 : 1);

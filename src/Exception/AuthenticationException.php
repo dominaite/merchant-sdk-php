@@ -14,8 +14,10 @@ namespace Dominaite\Exception;
  *
  * HTTP 403: the signature was valid, but the call is not allowed. Codes:
  * INSUFFICIENT_SCOPE (the key does not hold the scope the route needs; use a key issued
- * with that scope) and VERIFY_ONLY_NOT_ENABLED (verify-only sessions are not switched on
- * for your account).
+ * with that scope. On a refund route it means a key that can call no refund route, such as
+ * a reporting key), VERIFY_ONLY_NOT_ENABLED (verify-only sessions are not switched on for
+ * your account) and TERMINAL_PAYMENTS_NOT_ENABLED (terminal payments are not switched on for
+ * the terminal's location).
  */
 class AuthenticationException extends \RuntimeException
 {
