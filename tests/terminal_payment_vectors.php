@@ -308,11 +308,13 @@ check('nothing was sent for them', (string) count($client->sent), '0');
 $client->getTerminalPayment(PAYMENT_ID, ['waitSeconds' => 0]);
 check('waitSeconds 0 is allowed and sent', substr($client->sent[0]['url'], -14), '?waitSeconds=0');
 
-$withTransaction = ['status' => 'approved', 'result' => [], 'transaction' => ['id' => 'txn-1', 'status' => 'approved', 'linkedAt' => '2026-12-01T10:00:09Z']] + $pending;
+$withTransaction = ['status' => 'approved', 'result' => [], 'transaction' => ['id' => 'txn-1', 'status' => 'succeeded', 'linkedAt' => '2026-12-01T10:00:09Z']] + $pending;
 $client = wire([ok($withTransaction)]);
 $read = $client->getTerminalPayment(PAYMENT_ID);
 check('a read carries the linked transaction and an empty result stays an empty array',
     $read['transaction']['id'] . ' ' . json_encode($read['result']), 'txn-1 []');
+
+check('transaction.status is the payment record status, passed on as sent', $read['transaction']['status'], 'succeeded');
 
 $client = wire([refused(404, 'TERMINAL_PAYMENT_NOT_FOUND')]);
 $e = caught(static function () use ($client): void { $client->getTerminalPayment(PAYMENT_ID); });

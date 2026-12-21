@@ -1244,6 +1244,10 @@ reported. `cancelReason` is set on a cancelled payment only: the code the create
 key (`retryWithNewKey()` on the exception is `true`). After `TERMINAL_PAYMENT_NO_DEVICE` or
 `TERMINAL_PAYMENT_MULTIPLE_DEVICES`, fix the terminal app first.
 
+`transaction['status']` is the status of the payment record now, such as `succeeded` or `failed`.
+It is not a terminal payment status: never compare it with `approved`. The `status` of the
+payment itself is the one that uses the terminal payment statuses.
+
 `status` is one of `DominaiteClient::TERMINAL_PAYMENT_STATUSES`: `pending`, `claimed`, or one of
 `DominaiteClient::TERMINAL_PAYMENT_FINAL_STATUSES`: `approved`, `declined`, `unknown`, `cancelled`,
 `expired`. A final status is a result, not an exception, and the wait helper never throws for one.
@@ -1268,7 +1272,9 @@ with `getErrorCode()`, `getHttpStatus()`, `isRetryable()` and `retryWithNewKey()
 | `TERMINAL_NOT_FOUND` | 404 | No terminal of yours with this TID, or at another location than your key. |
 | `TERMINAL_NOT_IN_POS_MODE` | 409 | The terminal does not take payments from the Dominaite POS app. |
 | `TERMINAL_PAYMENT_CURRENCY_MISMATCH` | 422 | The currency is not the one the terminal takes. |
-| `TERMINAL_PAYMENT_NO_DEVICE`, `TERMINAL_PAYMENT_MULTIPLE_DEVICES`, `TERMINAL_PAYMENT_DEVICE_OFFLINE` | 409 | The app cannot take the request. It was created and cancelled. Fix the cause, then use a **new** key. |
+| `TERMINAL_PAYMENT_NO_DEVICE` | 409 | No Dominaite POS app is activated for the terminal. The request was cancelled. Use a **new** key after you activated the app. |
+| `TERMINAL_PAYMENT_MULTIPLE_DEVICES` | 409 | More than one POS app is activated for the terminal. The request was cancelled. Use a **new** key after only one app is left. |
+| `TERMINAL_PAYMENT_DEVICE_OFFLINE` | 409 | The app showed no sign of life for 2 minutes: the terminal is off, asleep or without network. The request was cancelled. If the terminal was only asleep, wake it and try again at once with a **new** key. Otherwise check first that it is on with the app open. |
 | `IDENTITY_UNAVAILABLE` | 503 | The terminal could not be reached. The request was cancelled. Use a **new** key. The client does not retry it. |
 | `TERMINAL_PAYMENT_NOT_FOUND` | 404 | Read only: no payment with this id under your account. |
 | `INVALID_CURRENCY` | 400 | The currency is not an ISO 4217 code we know. |

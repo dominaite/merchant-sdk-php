@@ -1857,7 +1857,8 @@ class DominaiteClient
      * key always starts a new payment. A missing key throws InvalidArgumentException before
      * anything is sent.
      *
-     * The create and its replay carry no `transaction`: only a read does.
+     * The create and its replay carry no `transaction`: only a read does. Its `status` is the
+     * payment record's status now (for example `succeeded`), not a terminal payment status.
      *
      * @param array<string,mixed> $params
      * @return array{id:string,status:string,tid:string,amount:int,currency:string,reference:?string,terminalReference:string,createdAt:string,expiresAt:string,claimedAt:?string,completedAt:?string,cancelReason:?string,result:?array<string,mixed>,transaction:?array{id:string,status:string,linkedAt:string}}

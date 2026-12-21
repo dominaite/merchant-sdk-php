@@ -15,8 +15,10 @@ namespace Dominaite\Exception;
  * - TERMINAL_NOT_FOUND (404), TERMINAL_NOT_IN_POS_MODE (409),
  *   TERMINAL_PAYMENT_CURRENCY_MISMATCH (422), INVALID_CURRENCY (400): fix the request.
  *   Nothing was created.
- * - TERMINAL_PAYMENT_NO_DEVICE, TERMINAL_PAYMENT_MULTIPLE_DEVICES,
- *   TERMINAL_PAYMENT_DEVICE_OFFLINE (409) and IDENTITY_UNAVAILABLE (503): the request was
+ * - TERMINAL_PAYMENT_NO_DEVICE (no POS app activated), TERMINAL_PAYMENT_MULTIPLE_DEVICES (more
+ *   than one), TERMINAL_PAYMENT_DEVICE_OFFLINE (409; the app showed no sign of life for 2
+ *   minutes, so wake the terminal if it only slept and retry at once with a NEW key) and
+ *   IDENTITY_UNAVAILABLE (503; the terminal could not be reached on our side): the request was
  *   created and at once cancelled. The same key answers that cancelled request. Fix the
  *   cause, then use a NEW key. The client does not retry IDENTITY_UNAVAILABLE.
  * - IDEMPOTENCY_KEY_REUSED (422): the key was first used for another tid, amount, currency
