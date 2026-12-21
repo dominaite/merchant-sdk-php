@@ -85,7 +85,7 @@ class DominaiteClient
     /** The public integration contract. It needs no key; the SDK signs it like ping. */
     public const INTEGRATION_CONTRACT_PATH = '/merchant-api/integration/contract';
     /** This SDK's version. The User-Agent carries it. */
-    public const VERSION = '0.7.0';
+    public const VERSION = '0.8.0';
     private const TIMEOUT_SECONDS = 45;
     private const DEFAULT_MAX_RETRIES = 2;
     private const RETRY_BASE_MS = 500;
@@ -321,6 +321,22 @@ class DominaiteClient
         'INVALID_SIGNATURE',
         'TIMESTAMP_OUT_OF_RANGE',
         'IP_NOT_ALLOWED',
+    ];
+
+    /**
+     * HTTP 400: the request carried a Dominaite-Version header whose value is not a known
+     * API version. Nothing ran. The raw error has params.requested and params.supported.
+     * Not retryable: send a supported version, or no header. This SDK does not send that
+     * header. Arrives as an ApiException.
+     */
+    public const UNSUPPORTED_API_VERSION = 'UNSUPPORTED_API_VERSION';
+
+    /**
+     * The API version codes the gateway publishes, in the contract's order. Each is an
+     * HTTP 400 and arrives as an ApiException. None is retryable.
+     */
+    public const VERSIONING_ERROR_CODES = [
+        self::UNSUPPORTED_API_VERSION,
     ];
 
     /** HTTP 503: the API cannot serve the request right now. Nothing changed; retry later. */
@@ -1145,9 +1161,21 @@ class DominaiteClient
      * Optional: customer{firstName,lastName,email,phone,address,city,postalCode,state}
      * (see below for the billing address), country (ISO 3166-1 alpha-2),
      * language (ISO 639-1), theme ('light'|'dark'|'bright'), description,
-     * saveCard (bool - keep the card on file once this payment is approved, so you can
-     * charge it again with chargePaymentMethod(); the stored method shows up as
-     * storedPaymentMethod on getStatus(), and the card details never reach you),
+     * saveCard (bool - true keeps the card on file once this payment is approved, so you
+     * can charge it again with chargePaymentMethod(). You assert that the cardholder
+     * consented on your page: the checkout's own save-card checkbox is pre-ticked and
+     * hidden. The stored method shows up as storedPaymentMethod on getStatus(), and the
+     * card details never reach you. false makes a one-off payment and hides that checkbox,
+     * so the payer is never offered card saving. Leave it out for a one-off payment where
+     * the checkout shows the checkbox. It is forced on when agreementId is sent),
+     * skipPayerFields (list<string> - payer fields the checkout widget must not ask for,
+     * even when you do not send them in customer. Any of firstName, lastName, phone,
+     * address, city, postalCode, state; the API refuses any other value with a 400
+     * INVALID_SELECTION on skipPayerFields. Email cannot be skipped on a card payment:
+     * send customer.email, or the widget asks for it. A field you send is hidden anyway,
+     * so list only the ones you do not have. With all seven listed and customer.email
+     * sent, the widget asks only for the card. Widget only: card fields never ask for
+     * these. Left off the request when you do not pass it),
      * integration (INTEGRATION_WIDGET, the default, or INTEGRATION_FIELDS for card fields
      * in your own page; card fields are enabled per merchant on request and 'fields' on an
      * account without them is a 400; part of the idempotency identity, so a replay with a

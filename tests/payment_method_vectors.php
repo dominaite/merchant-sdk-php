@@ -144,6 +144,29 @@ check('a non-bool saveCard is rejected before the call',
         (new RecordingClient($checkout))->createCheckoutSession($sessionParams + ['saveCard' => 'yes']);
     }), \InvalidArgumentException::class);
 
+// --- skipPayerFields ---------------------------------------------------------------------
+// The list goes on the wire under that exact name, values in the order given, and the
+// SDK does not judge the values: the API refuses an unknown one with a 400.
+$skip = ['firstName', 'lastName', 'phone', 'address', 'city', 'postalCode', 'state'];
+$client = new RecordingClient($checkout);
+$client->createCheckoutSession($sessionParams + ['skipPayerFields' => $skip]);
+check('skipPayerFields is sent in the session body with its values in order',
+    json_encode($client->calls[0]['body']['skipPayerFields'] ?? 'absent'),
+    '["firstName","lastName","phone","address","city","postalCode","state"]');
+check('skipPayerFields is a key of the wire body',
+    encode($client->calls[0]['body']),
+    '{"amount":2500,"currency":"EUR","orderReference":"order-1042","skipPayerFields":["firstName","lastName","phone","address","city","postalCode","state"]}');
+
+$client = new RecordingClient($checkout);
+$client->createCheckoutSession($sessionParams + ['skipPayerFields' => ['bogus', 'city']]);
+check('skipPayerFields values are not validated locally',
+    json_encode($client->calls[0]['body']['skipPayerFields'] ?? 'absent'), '["bogus","city"]');
+
+$client = new RecordingClient($checkout);
+$client->createCheckoutSession($sessionParams);
+check('a session without skipPayerFields leaves it off the wire',
+    array_key_exists('skipPayerFields', $client->calls[0]['body']) ? 'sent' : 'absent', 'absent');
+
 // --- verifyOnly ------------------------------------------------------------------------
 // A verify-only session saves the card without a payment. The amount is 0 or left out,
 // because the API sets the verification hold. Every other session keeps the positive

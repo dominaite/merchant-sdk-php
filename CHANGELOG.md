@@ -3,10 +3,12 @@
 Versions follow semver. The package installs from git tags, so a version exists once its
 `v` tag does.
 
-## 0.8.0 (unreleased)
+## 0.9.0 (unreleased)
 
-Added:
+### Added
 
+- The SDK knows the error code `UNSUPPORTED_API_VERSION` (400, not retried), from contract
+  version 2026-10-17: `DominaiteClient::UNSUPPORTED_API_VERSION` and `VERSIONING_ERROR_CODES`.
 - Register payments (terminal payments): `createTerminalPayment()`, `getTerminalPayment()` and
   `waitForTerminalPayment()`. They need a register key with the `terminal-payments` scope.
   `waitForTerminalPayment()` reads with the 25 second long poll until the status is final, and
@@ -22,6 +24,17 @@ Added:
   where to switch terminal payments on.
 - A terminal key refunds the sales its own terminal payments started, through
   `transaction['id']`. Each key gets 404 `PAYMENT_NOT_FOUND` for a payment of the other kind.
+
+## 0.8.0
+
+- `createCheckoutSession()` takes `skipPayerFields`, a list of payer fields the checkout
+  widget must not ask for: `firstName`, `lastName`, `phone`, `address`, `city`, `postalCode`,
+  `state`. The SDK sends it as given and leaves it off when you do not pass it. The API
+  refuses any other value with a 400 `INVALID_SELECTION`. Needs the gateway release that
+  accepts the field.
+- Docs: `'saveCard' => false` now also hides the checkout's save-card checkbox, and
+  `'saveCard' => true` pre-ticks and hides it. Leave `saveCard` out to show the checkbox on a
+  one-off payment.
 
 ## 0.7.0
 
