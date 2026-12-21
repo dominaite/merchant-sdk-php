@@ -36,6 +36,9 @@ class TerminalPaymentException extends ApiException
     /** The codes where the same request can succeed later: TERMINAL_BUSY, with the SAME key. */
     private const RETRYABLE_CODES = ['TERMINAL_BUSY'];
 
+    /** The codes of a cancelled request where the cause may be gone within seconds: try again with a NEW key. */
+    private const RETRY_WITH_NEW_KEY_CODES = ['TERMINAL_PAYMENT_DEVICE_OFFLINE', 'IDENTITY_UNAVAILABLE'];
+
     /** @param array<string,mixed> $result The full envelope. */
     public function __construct(int $httpStatus, string $message, string $errorCode, array $result = [], ?string $requestId = null)
     {
@@ -49,5 +52,15 @@ class TerminalPaymentException extends ApiException
     public function isRetryable(): bool
     {
         return in_array($this->getErrorCode(), self::RETRYABLE_CODES, true);
+    }
+
+    /**
+     * True for TERMINAL_PAYMENT_DEVICE_OFFLINE and IDENTITY_UNAVAILABLE: the request was
+     * cancelled and the cause may be gone within seconds, so start again with a NEW
+     * idempotency key. False for every other code. The same key answers the cancelled request.
+     */
+    public function retryWithNewKey(): bool
+    {
+        return in_array($this->getErrorCode(), self::RETRY_WITH_NEW_KEY_CODES, true);
     }
 }

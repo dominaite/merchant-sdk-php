@@ -1860,7 +1860,7 @@ class DominaiteClient
      * The create and its replay carry no `transaction`: only a read does.
      *
      * @param array<string,mixed> $params
-     * @return array{id:string,status:string,tid:string,amount:int,currency:string,reference:?string,terminalReference:string,createdAt:string,expiresAt:string,claimedAt:?string,completedAt:?string,result:?array<string,mixed>,transaction:?array{id:string,status:string,linkedAt:string}}
+     * @return array{id:string,status:string,tid:string,amount:int,currency:string,reference:?string,terminalReference:string,createdAt:string,expiresAt:string,claimedAt:?string,completedAt:?string,cancelReason:?string,result:?array<string,mixed>,transaction:?array{id:string,status:string,linkedAt:string}}
      *
      * @throws TerminalPaymentException A code in TERMINAL_PAYMENT_ERROR_CODES: branch on getErrorCode().
      *                                 TERMINAL_BUSY (409) is retryable with the SAME key. The
@@ -1936,7 +1936,7 @@ class DominaiteClient
      * @param string              $id      The id createTerminalPayment() returned.
      * @param array<string,mixed> $options waitSeconds (int, 0 to 25). An unknown key throws
      *                                     InvalidArgumentException.
-     * @return array{id:string,status:string,tid:string,amount:int,currency:string,reference:?string,terminalReference:string,createdAt:string,expiresAt:string,claimedAt:?string,completedAt:?string,result:?array<string,mixed>,transaction:?array{id:string,status:string,linkedAt:string}}
+     * @return array{id:string,status:string,tid:string,amount:int,currency:string,reference:?string,terminalReference:string,createdAt:string,expiresAt:string,claimedAt:?string,completedAt:?string,cancelReason:?string,result:?array<string,mixed>,transaction:?array{id:string,status:string,linkedAt:string}}
      *
      * @throws TerminalPaymentException TERMINAL_PAYMENT_NOT_FOUND (HTTP 404): an id that is not
      *                                 yours, or at another location than your key's.
@@ -1998,7 +1998,7 @@ class DominaiteClient
      * @param array<string,mixed> $options giveUpAfterMs (int or float, 0 or more). The overall
      *                                     limit, checked between reads: one read can run past
      *                                     it. An unknown key throws InvalidArgumentException.
-     * @return array{id:string,status:string,tid:string,amount:int,currency:string,reference:?string,terminalReference:string,createdAt:string,expiresAt:string,claimedAt:?string,completedAt:?string,result:?array<string,mixed>,transaction:?array{id:string,status:string,linkedAt:string}}
+     * @return array{id:string,status:string,tid:string,amount:int,currency:string,reference:?string,terminalReference:string,createdAt:string,expiresAt:string,claimedAt:?string,completedAt:?string,cancelReason:?string,result:?array<string,mixed>,transaction:?array{id:string,status:string,linkedAt:string}}
      *
      * @throws TerminalPaymentException TERMINAL_PAYMENT_NOT_FOUND (HTTP 404).
      * @throws AuthenticationException  Wrong/revoked credentials or bad signature (fix config; do not retry).
@@ -2074,7 +2074,7 @@ class DominaiteClient
 
     /**
      * The terminal payment as one shape. The gateway leaves out fields that have no value,
-     * so reference, claimedAt, completedAt, result and transaction read as null here, like
+     * so reference, claimedAt, completedAt, cancelReason, result and transaction read as null here, like
      * the other optional fields of this SDK. result is an empty array for an `unknown` the
      * terminal never reported, and null when the API sent none. Anything else the gateway
      * sends is carried through, and an unknown status stays as sent.
@@ -2095,6 +2095,7 @@ class DominaiteClient
         $data['expiresAt'] = (string) ($data['expiresAt'] ?? '');
         $data['claimedAt'] = is_string($data['claimedAt'] ?? null) ? $data['claimedAt'] : null;
         $data['completedAt'] = is_string($data['completedAt'] ?? null) ? $data['completedAt'] : null;
+        $data['cancelReason'] = is_string($data['cancelReason'] ?? null) ? $data['cancelReason'] : null;
         $data['result'] = is_array($data['result'] ?? null) ? $data['result'] : null;
         $data['transaction'] = is_array($data['transaction'] ?? null) ? $data['transaction'] : null;
 

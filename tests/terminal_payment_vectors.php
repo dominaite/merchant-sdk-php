@@ -250,8 +250,23 @@ foreach ($contract['outcomes'] as $outcome) {
             classOf($e) . ' ' . $e->getErrorCode() . ' ' . $e->getHttpStatus() . ' ' . var_export($e->isRetryable(), true) . ' ' . count($client->sent),
             TerminalPaymentException::class . ' ' . $outcome['code'] . ' ' . $outcome['httpStatus'] . ' ' . var_export($outcome['retry'], true)
             . ' 1');
+        check("$label retryWithNewKey as in the contract", var_export($e->retryWithNewKey(), true), var_export($outcome['retryWithNewKey'] ?? false, true));
     }
 }
+
+// cancelReason: typed on a cancelled payment, on the create replay and on a read; null without it.
+$cancelled = ['status' => 'cancelled', 'cancelReason' => 'TERMINAL_PAYMENT_DEVICE_OFFLINE'] + $pending;
+$client = wire([ok($cancelled), ok($cancelled), ok($pending)]);
+$replay = $client->createTerminalPayment($createParams);
+$read = $client->getTerminalPayment(PAYMENT_ID);
+check('a cancelled create replay and a read expose cancelReason',
+    $replay['status'] . ' ' . $replay['cancelReason'] . ' ' . $read['cancelReason'],
+    'cancelled TERMINAL_PAYMENT_DEVICE_OFFLINE TERMINAL_PAYMENT_DEVICE_OFFLINE');
+check('a payment without cancelReason reads null', var_export($client->getTerminalPayment(PAYMENT_ID)['cancelReason'], true), 'NULL');
+$client = wire([ok(['cancelReason' => 7] + $cancelled), ok(['cancelReason' => 'SOMETHING_NEW'] + $cancelled)]);
+check('an unexpected cancelReason never fails: a non-string is null, a new code is kept',
+    var_export($client->getTerminalPayment(PAYMENT_ID)['cancelReason'], true) . ' ' . $client->getTerminalPayment(PAYMENT_ID)['cancelReason'],
+    'NULL SOMETHING_NEW');
 
 $client = wire([refused(403, 'TERMINAL_PAYMENTS_NOT_ENABLED')]);
 $e = caught(static function () use ($client, $createParams): void { $client->createTerminalPayment($createParams); });

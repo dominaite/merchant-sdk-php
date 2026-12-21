@@ -1237,8 +1237,12 @@ The three calls:
   status is not final. An exception thrown here does not mean the payment failed: read the payment
   again, and never start a second one for the sale.
 
-Fields the API leaves out (`reference`, `claimedAt`, `completedAt`, `result`, `transaction`) read
-as `null`. `result` is an empty array for an `unknown` the terminal never reported.
+Fields the API leaves out (`reference`, `claimedAt`, `completedAt`, `cancelReason`, `result`,
+`transaction`) read as `null`. `result` is an empty array for an `unknown` the terminal never
+reported. `cancelReason` is set on a cancelled payment only: the code the create answered. After
+`TERMINAL_PAYMENT_DEVICE_OFFLINE` or `IDENTITY_UNAVAILABLE`, start again with a new idempotency
+key (`retryWithNewKey()` on the exception is `true`). After `TERMINAL_PAYMENT_NO_DEVICE` or
+`TERMINAL_PAYMENT_MULTIPLE_DEVICES`, fix the terminal app first.
 
 `status` is one of `DominaiteClient::TERMINAL_PAYMENT_STATUSES`: `pending`, `claimed`, or one of
 `DominaiteClient::TERMINAL_PAYMENT_FINAL_STATUSES`: `approved`, `declined`, `unknown`, `cancelled`,
@@ -1256,7 +1260,7 @@ another terminal, cash) until you know. Read the payment again later: it can sti
 `transaction` shows a charge, the payment record wins.
 
 When a route refuses the request, the SDK throws `TerminalPaymentException` (an `ApiException`)
-with `getErrorCode()`, `getHttpStatus()` and `isRetryable()`:
+with `getErrorCode()`, `getHttpStatus()`, `isRetryable()` and `retryWithNewKey()`:
 
 | `getErrorCode()` | HTTP | What to do |
 |---|---|---|

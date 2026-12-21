@@ -24,6 +24,9 @@ Versions follow semver. The package installs from git tags, so a version exists 
   where to switch terminal payments on.
 - A terminal key refunds the sales its own terminal payments started, through
   `transaction['id']`. Each key gets 404 `PAYMENT_NOT_FOUND` for a payment of the other kind.
+- A cancelled terminal payment carries `cancelReason` (null when the API sends none), and
+  `TerminalPaymentException::retryWithNewKey()` is true for `TERMINAL_PAYMENT_DEVICE_OFFLINE` and
+  `IDENTITY_UNAVAILABLE`.
 
 ## 0.8.0
 
