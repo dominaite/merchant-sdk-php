@@ -1850,9 +1850,10 @@ class DominaiteClient
      * other key is sent as it is, so a field the API adds later needs no SDK update.
      *
      * The Idempotency-Key is required and signed: derive it from your sale (the receipt or
-     * basket id), never per attempt. The same key with the same body answers the same
-     * payment and never starts a second one, so the client sends this call again after a
-     * network failure or a 5xx. The exception is 503 IDENTITY_UNAVAILABLE: it is the route's
+     * basket id) and its attempt number, never at random per call. A retry of the same
+     * attempt (network error, 5xx) sends the same key. A new attempt uses the next number.
+     * The same key with the same body answers the same payment and never starts a second
+     * one, so the client sends this call again after a network failure or a 5xx. The exception is 503 IDENTITY_UNAVAILABLE: it is the route's
      * own answer, the client never sends it again, and a new attempt needs a new key. A new
      * key always starts a new payment. A missing key throws InvalidArgumentException before
      * anything is sent.
